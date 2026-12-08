@@ -1,4 +1,4 @@
-"""Five-commodity registry + validation rules (pure Python, no DB, no network)."""
+"""Six-commodity registry + validation rules (pure Python, no DB, no network)."""
 from datetime import date
 
 import pytest
@@ -21,8 +21,8 @@ def check(r, **kw):
     return validate_record(r, "Rajasthan", TODAY, **kw)
 
 
-def test_exactly_five_supported_commodities_in_fixed_order():
-    assert COMMODITY_NAMES == ("Wheat", "Mustard", "Bajra", "Soybean", "Gram")
+def test_six_supported_commodities_in_fixed_order():
+    assert COMMODITY_NAMES == ("Wheat", "Mustard", "Bajra", "Soybean", "Maize", "Gram")
     assert label_for("Gram") == "Gram (Chana)"
     assert BY_NAME["Bajra"].season == "kharif" and BY_NAME["Wheat"].season == "rabi"
 
@@ -32,6 +32,7 @@ def test_exactly_five_supported_commodities_in_fixed_order():
     ("Rapeseed & Mustard", "Mustard"),
     ("Bajra", "Bajra"), ("Bajra(Pearl Millet/Cumbu)", "Bajra"), ("bajra (pearl millet/cumbu)", "Bajra"),
     ("Soybean", "Soybean"), ("Soyabean", "Soybean"), ("soya bean", "Soybean"),
+    ("Maize", "Maize"), ("Corn", "Maize"),
     ("Gram", "Gram"), ("Chana", "Gram"), ("Bengal Gram(Gram)(Whole)", "Gram"), ("Gram (Chana)", "Gram"),
 ])
 def test_aliases_map_to_one_canonical_name(raw, expected):
@@ -39,7 +40,7 @@ def test_aliases_map_to_one_canonical_name(raw, expected):
 
 
 @pytest.mark.parametrize("raw", [
-    "Rice", "Maize", "", None, "Gram Dal", "Black Gram (Urd Beans)(Whole)", "Green Gram (Moong)(Whole)",
+    "Rice", "", None, "Gram Dal", "Black Gram (Urd Beans)(Whole)", "Green Gram (Moong)(Whole)",
     "Soyabean Oil",
 ])
 def test_other_commodities_are_not_supported(raw):
@@ -47,8 +48,8 @@ def test_other_commodities_are_not_supported(raw):
 
 
 @pytest.mark.parametrize("name,modal", [("Wheat", 2852), ("Mustard", 6000), ("Bajra", 2700),
-                                         ("Soybean", 5400), ("Gram", 5700)])
-def test_all_five_commodities_validate(name, modal):
+                                         ("Soybean", 5400), ("Maize", 2500), ("Gram", 5700)])
+def test_all_six_commodities_validate(name, modal):
     row, reason = check(rec(name, modal))
     assert reason is None and row["commodity"] == name
 

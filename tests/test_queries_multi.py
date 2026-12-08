@@ -45,7 +45,7 @@ def row(body, name):
 # ------------------------------------------------------------- commodity comparison
 def test_comparison_has_one_row_per_commodity_and_flags_missing_data(db):
     body = queries.commodity_comparison(db, Filters())
-    assert [r["commodity"] for r in body["rows"]] == ["Wheat", "Mustard", "Bajra", "Soybean", "Gram"]
+    assert [r["commodity"] for r in body["rows"]] == ["Wheat", "Mustard", "Bajra", "Soybean", "Maize", "Gram"]
     gram = row(body, "Gram")
     assert gram["has_data"] is False and gram["avg_modal"] is None and gram["reason"]
     assert gram["msp"]["available"] is False and gram["records"] == 0
@@ -75,7 +75,7 @@ def test_comparison_for_an_exact_date_and_for_district_filter(db):
 
 def test_comparison_ignores_the_commodity_filter(db):
     body = queries.commodity_comparison(db, Filters(commodity="Wheat"))
-    assert len(body["rows"]) == 5 and row(body, "Mustard")["has_data"]
+    assert len(body["rows"]) == 6 and row(body, "Mustard")["has_data"]
 
 
 # ---------------------------------------------------------------- historical trends
@@ -135,9 +135,9 @@ def test_district_matrix_uses_each_districts_latest_day_and_marks_old_cells(db):
 
 
 # ---------------------------------------------------------------------- MSP comparison
-def test_msp_overview_covers_all_five_and_lists_rates(db):
+def test_msp_overview_covers_all_six_and_lists_rates(db):
     o = queries.msp_overview(db, Filters())
-    assert [r["commodity"] for r in o["rows"]] == ["Wheat", "Mustard", "Bajra", "Soybean", "Gram"]
+    assert [r["commodity"] for r in o["rows"]] == ["Wheat", "Mustard", "Bajra", "Soybean", "Maize", "Gram"]
     gram = row(o, "Gram")
     assert gram["has_data"] is False and gram["msp_available"] is False and gram["status"] == "unavailable"
     assert row(o, "Soybean")["gap"] == -208 and row(o, "Soybean")["status"] == "below"
@@ -184,7 +184,7 @@ def test_market_compare_returns_msp_for_the_day(db):
 # -------------------------------------------------------------------------- reports
 def test_commodity_summary_report_marks_unavailable_commodities(db):
     cols, rows = queries.report_rows(db, Filters(), "commodity_summary")
-    assert len(rows) == 5 and "pct_vs_msp" in cols
+    assert len(rows) == 6 and "pct_vs_msp" in cols
     gram = next(r for r in rows if r["commodity"] == "Gram (Chana)")
     assert gram["data_status"] == "no data" and gram["avg_modal"] is None
     wheat = next(r for r in rows if r["commodity"] == "Wheat")
@@ -209,7 +209,7 @@ def test_unknown_report_kind_is_an_error(db):
 # -------------------------------------------------------------------- availability
 def test_commodity_availability(db):
     a = {c["name"]: c for c in queries.commodity_availability(db, Filters())}
-    assert list(a) == ["Wheat", "Mustard", "Bajra", "Soybean", "Gram"]
+    assert list(a) == ["Wheat", "Mustard", "Bajra", "Soybean", "Maize", "Gram"]
     assert a["Wheat"]["records"] == 5 and a["Wheat"]["markets"] == 4 and a["Wheat"]["has_data"]
     assert a["Gram"]["has_data"] is False and a["Gram"]["latest_date"] is None
     assert a["Gram"]["label"] == "Gram (Chana)"
@@ -220,4 +220,4 @@ def test_commodity_availability(db):
 def test_filter_options_lists_all_supported_commodities_even_without_data(db):
     o = queries.filter_options(db, Filters())
     assert o["commodities"] == ["Bajra", "Mustard", "Soybean", "Wheat"]           # stored data only
-    assert [c["name"] for c in o["supported_commodities"]] == ["Wheat", "Mustard", "Bajra", "Soybean", "Gram"]
+    assert [c["name"] for c in o["supported_commodities"]] == ["Wheat", "Mustard", "Bajra", "Soybean", "Maize", "Gram"]

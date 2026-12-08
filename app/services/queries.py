@@ -1,4 +1,4 @@
-"""All dashboard read queries. Aggregations run in SQL; small comparisons run in Python."""
+"""Dashboard read queries over the read-only SQLite index built from historical CSV files."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace

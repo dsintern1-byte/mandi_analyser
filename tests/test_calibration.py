@@ -213,7 +213,7 @@ def _mean_reverting(path, seed=11):
                 x[i] = 0.93 * x[i - 1] + rng.normal(0, 0.012)
             price = base * np.exp(0.3 * shock + x)
             for i, d in enumerate(days):
-                if d.dayofweek == 6 or rng.random() < 0.1:
+                if d.day_of_week == 6 or rng.random() < 0.1:
                     continue
                 rows.append({"date": d.strftime("%Y-%m-%d"), "district": f"D{m % 3}", "market": f"M{m}",
                              "commodity": crop, "modal_price": round(price[i], 0)})

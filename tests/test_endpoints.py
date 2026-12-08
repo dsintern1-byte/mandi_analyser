@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.database import get_db
+from app.services.csv_store import get_csv_db
 
 
 @pytest.fixture()
@@ -14,8 +14,8 @@ def client(session_factory, monkeypatch):
         finally:
             db.close()
 
-    main.app.dependency_overrides[get_db] = override
-    monkeypatch.setattr(main, "check_connection", lambda: None)
+    main.app.dependency_overrides[get_csv_db] = override
+    monkeypatch.setattr(main, "csv_status", lambda: {"available": True})
     # No `with TestClient(...)`, so lifespan/scheduler are not started in tests.
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()
@@ -23,13 +23,13 @@ def client(session_factory, monkeypatch):
 
 def test_health(client):
     body = client.get("/health").json()
-    assert body["status"] == "ok" and body["database"] is True
+    assert body["status"] == "ok" and body["historical_csv"] is True
 
 
 def test_health_degraded_when_db_down(client, monkeypatch):
     def boom():
-        raise RuntimeError("db down")
-    monkeypatch.setattr(main, "check_connection", boom)
+        raise RuntimeError("CSV unavailable")
+    monkeypatch.setattr(main, "csv_status", boom)
     assert client.get("/health").json()["status"] == "degraded"
 
 
@@ -42,6 +42,19 @@ def test_weekly_pdf_endpoint_returns_pdf(client):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/pdf")
     assert response.content.startswith(b"%PDF")
+
+
+def test_filtered_forecast_pdf_endpoint_returns_pdf(client):
+    response = client.get("/api/forecast/report.pdf", params={"commodity": "Maize"})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content.startswith(b"%PDF")
+
+
+def test_csv_data_status_endpoint(client):
+    response = client.get("/api/data/status")
+    assert response.status_code == 200
+    assert response.json()["source"] == "historical CSV files"
 
 
 def test_live_refresh_endpoints_are_gone(client):

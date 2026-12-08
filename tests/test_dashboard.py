@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.database import get_db
+from app.services.csv_store import get_csv_db
 from app.models import MandiPrice
 from app.services.validation import make_record_hash
 
@@ -37,7 +37,7 @@ def client(session_factory):
         finally:
             db.close()
 
-    main.app.dependency_overrides[get_db] = override
+    main.app.dependency_overrides[get_csv_db] = override
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()
 
@@ -55,11 +55,11 @@ def test_kpis_wheat_like_for_like(client):
     assert w["change_vs_week"]["pct_change"] == 13.08
 
 
-def test_kpis_without_commodity_returns_all_five_and_freshness(client):
+def test_kpis_without_commodity_returns_all_six_and_freshness(client):
     body = client.get("/api/kpis").json()
-    assert list(body["commodities"]) == ["Wheat", "Mustard", "Bajra", "Soybean", "Gram"]
+    assert list(body["commodities"]) == ["Wheat", "Mustard", "Bajra", "Soybean", "Maize", "Gram"]
     # commodities with no stored data are reported as unavailable, not omitted or faked
-    for name in ("Bajra", "Soybean", "Gram"):
+    for name in ("Bajra", "Soybean", "Maize", "Gram"):
         assert body["commodities"][name] == {"has_data": False}
     m = body["commodities"]["Mustard"]
     assert m["previous_date"] is None and m["change_vs_previous"]["pct_change"] is None

@@ -45,6 +45,10 @@ COMMODITIES: tuple[Commodity, ...] = (
     # Whole Bengal gram only.  "Gram Dal", "Black Gram (Urd)" and "Green Gram (Moong)" are
     # different commodities and are deliberately NOT aliases (they are rejected as unsupported).
     Commodity(
+        "Maize", "Maize", "kharif", ("Maize", "Corn"), ("maize", "corn"),
+        Decimal("500"), Decimal("10000"),
+    ),
+    Commodity(
         "Gram", "Gram (Chana)", "rabi", ("Gram", "Bengal Gram(Gram)(Whole)", "Chana"),
         ("gram", "chana", "gram (chana)", "bengal gram", "bengal gram(gram)(whole)", "chickpea"),
         Decimal("2500"), Decimal("12000"),

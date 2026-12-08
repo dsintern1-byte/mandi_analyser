@@ -18,7 +18,7 @@ def synthetic(path, start=date(2024, 1, 1), end=date(2025, 3, 31), seed=1):
             walk = np.cumsum(rng.normal(0, 0.006, len(days)))
             price = base * np.exp(0.05 * np.sin(2 * np.pi * np.arange(len(days)) / 365) + shock + walk)
             for i, d in enumerate(days):
-                if d.dayofweek == 6 or rng.random() < 0.1:
+                if d.day_of_week == 6 or rng.random() < 0.1:
                     continue
                 rows.append({"date": d.strftime("%Y-%m-%d"), "district": f"D{m % 3}", "market": f"M{m}",
                              "commodity": crop, "modal_price": round(price[i], 0)})

@@ -163,9 +163,9 @@ def make_features(daily: pd.DataFrame, horizon: int = 7, tol: int = 1) -> pd.Dat
             "n30": n30.astype(float), "gap_days": gap,
             "rel_state7": np.log(p / state7), "state_mom": np.log(state7 / state30),
             "msp_gap": np.log(p / msp), "rel_dist7": np.log(p / dist7), "dist_mom": np.log(dist7 / dist30),
-            "t_month": t_dt.month.values.astype(float), "t_dow": t_dt.dayofweek.values.astype(float),
-            "t_sin": np.sin(2 * np.pi * t_dt.dayofyear.values / 365.25),
-            "t_cos": np.cos(2 * np.pi * t_dt.dayofyear.values / 365.25),
+            "t_month": t_dt.month.values.astype(float), "t_dow": t_dt.day_of_week.values.astype(float),
+            "t_sin": np.sin(2 * np.pi * t_dt.day_of_year.values / 365.25),
+            "t_cos": np.cos(2 * np.pi * t_dt.day_of_year.values / 365.25),
             "mean30": mean30,
         }))
     if not frames:

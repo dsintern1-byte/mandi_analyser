@@ -6,11 +6,11 @@ import {
 import { exportUrl, get, useApi } from "./api.js";
 import "./styles.css";
 
-const COMMODITIES = ["Wheat", "Mustard", "Bajra", "Soybean", "Gram"];
+const COMMODITIES = ["Wheat", "Bajra", "Maize", "Mustard", "Soybean", "Gram"];
 const NAV = [
   ["overview", "Overview", "◫", "Your market at a glance"],
   ["prices", "Price analysis", "⌁", "Historical prices and records"],
-  ["commodities", "Commodities", "◈", "Compare all five crops"],
+  ["commodities", "Commodities", "◈", "Compare all six crops"],
   ["mandis", "Mandi comparison", "▥", "Compare markets and districts"],
   ["districts", "District analysis", "⌖", "Explore Rajasthan districts"],
   ["trends", "Market trends", "↗", "Price movement and indices"],
@@ -24,6 +24,17 @@ const dateFmt = (v) => v ? new Date(`${v}T00:00:00`).toLocaleDateString("en-IN",
 const dateTimeFmt = (v) => v ? new Date(v).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—";
 const pct = (v) => v == null ? "—" : `${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(1)}%`;
 const clean = (v) => v == null || v === "" ? "—" : v;
+
+// API responses may be a direct array or an object wrapping the array.
+// Keep the UI safe when the backend returns an unexpected response shape.
+function asArray(value, keys = ["items", "rows", "commodities", "data", "results"]) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return [];
+  for (const key of keys) {
+    if (Array.isArray(value[key])) return value[key];
+  }
+  return [];
+}
 
 function useLoad(path, params = {}, deps = []) {
   const [state, setState] = useState({ data: null, error: "", loading: true });
@@ -48,10 +59,22 @@ function Panel({ title, subtitle, action, children, className = "" }) {
   return <section className={`panel ${className}`}><div className="panel-head"><div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>{action}</div>{children}</section>;
 }
 function StateMessage({ error, loading, empty, onRetry }) {
-  if (loading) return <div className="state-message"><span className="spinner"/> Loading live market data…</div>;
+  if (loading) return <div className="state-message"><span className="spinner"/> Loading historical price data…</div>;
   if (error) return <div className="state-message error-state"><strong>Could not load this data</strong><span>{error}</span>{onRetry && <button className="button button-soft" onClick={onRetry}>Try again</button>}</div>;
   if (empty) return <div className="state-message">{empty}</div>;
   return null;
+}
+// Small status badge used by the Commodities page and MSP table.
+// Defined locally so the page never references an undeclared component.
+function StatusPill({ status }) {
+  const label = status == null || status === "" ? "Unknown" : String(status);
+  const normalized = label.toLowerCase();
+  const tone = normalized.includes("available") || normalized.includes("above")
+    ? { background: "#e8f4ec", color: "#176b45" }
+    : normalized.includes("below") || normalized.includes("unavailable") || normalized.includes("no data")
+      ? { background: "#f1f2f3", color: "#68727a" }
+      : { background: "#fff5df", color: "#8a641b" };
+  return <span className="status-pill" style={{ display: "inline-flex", alignItems: "center", borderRadius: 999, padding: "4px 9px", fontSize: 12, fontWeight: 600, lineHeight: 1.3, whiteSpace: "nowrap", ...tone }}>{label}</span>;
 }
 function Metric({ label, value, hint, tone = "green", icon = "◈" }) {
   return <div className="metric-card"><div className="metric-top"><span>{label}</span><span className={`metric-icon ${tone}`}>{icon}</span></div><div className="metric-value">{value}</div>{hint && <div className="metric-hint">{hint}</div>}</div>;
@@ -123,8 +146,12 @@ function PriceAnalysis({ filters, refreshKey }) {
 }
 function Commodities({ filters, refreshKey }) {
   const data = useLoad("/api/compare/commodities", filters, [refreshKey]); const availability = useLoad("/api/commodities", filters, [refreshKey]);
-  const rows = data.data?.rows || [];
-  return <><SectionTitle eyebrow="CROP INTELLIGENCE" title="Commodity analysis" detail="Compare the five supported crops using the latest available mandi data."/><div className="commodity-cards">{(availability.data || []).map((c, i) => <div className="commodity-card" key={c.name}><div className="commodity-card-top"><span className="commodity-dot" style={{ background: COLORS[i] }}/><span>{c.season || "Market season"}</span></div><h3>{c.label || c.name}</h3><div className="commodity-card-price">{c.has_data ? money(rows.find((r) => r.commodity === c.name)?.avg_modal) : "No data"}</div><div className="commodity-card-meta">{number(c.markets)} mandis · {number(c.records)} records</div><div className="commodity-card-footer"><span>Latest: {dateFmt(c.latest_date)}</span><StatusPill status={c.has_data ? "Available" : "No data"}/></div></div>)}</div><Panel title="Side-by-side commodity comparison" subtitle="Average modal price on each commodity's latest available date"><StateMessage loading={data.loading && !data.data} error={data.error} onRetry={data.reload}/>{rows.length > 0 && <div className="chart-area"><ResponsiveContainer width="100%" height="100%"><BarChart data={rows.filter((r) => r.has_data)} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}><CartesianGrid strokeDasharray="3 5" vertical={false}/><XAxis dataKey="label" tickLine={false} axisLine={false}/><YAxis tickFormatter={(v) => `₹${v}`} tickLine={false} axisLine={false}/><Tooltip content={<ChartTooltip isDate={false}/>}/><Bar dataKey="avg_modal" name="Average modal price" radius={[7,7,0,0]}>{rows.map((r, i) => <Cell key={r.commodity} fill={COLORS[i]}/>)}</Bar></BarChart></ResponsiveContainer></div>}</Panel><Panel title="MSP position" subtitle="Mandi modal price compared with the applicable government support price"><div className="table-scroll"><table><thead><tr><th>Commodity</th><th>Modal price</th><th>MSP</th><th>Difference</th><th>Markets below MSP</th><th>Position</th></tr></thead><tbody>{rows.map((r) => <tr key={r.commodity}><td className="strong-cell">{r.label}</td><td className="numeric">{money(r.avg_modal)}</td><td className="numeric">{money(r.msp?.msp)}</td><td className="numeric">{r.msp?.gap == null ? "—" : money(r.msp.gap)}</td><td>{r.msp?.markets_below_msp == null ? "—" : `${r.msp.markets_below_msp} / ${r.msp.markets_total}`}</td><td><StatusPill status={r.msp?.status || (r.has_data ? "MSP unavailable" : "No data")}/></td></tr>)}</tbody></table></div></Panel></>;
+  const rows = asArray(data.data, ["rows", "items"]);
+  const availabilityRows = asArray(availability.data, ["commodities", "items", "rows", "data", "results"]);
+  return <><SectionTitle eyebrow="CROP INTELLIGENCE" title="Commodity analysis" detail="Compare all six supported crops using the latest available mandi data."/>
+    <StateMessage loading={availability.loading && !availability.data} error={availability.error} onRetry={availability.reload} empty={!availability.loading && !availability.error && availabilityRows.length === 0 ? "Commodity availability data is empty or has an unexpected response format." : null}/>
+    {availabilityRows.length > 0 && <div className="commodity-cards">{availabilityRows.map((c, i) => <div className="commodity-card" key={c.name || c.commodity || i}><div className="commodity-card-top"><span className="commodity-dot" style={{ background: COLORS[i % COLORS.length] }}/><span>{c.season || "Market season"}</span></div><h3>{c.label || c.name || c.commodity || "Commodity"}</h3><div className="commodity-card-price">{c.has_data ? money(rows.find((r) => r.commodity === (c.name || c.commodity))?.avg_modal) : "No data"}</div><div className="commodity-card-meta">{number(c.markets)} mandis · {number(c.records)} records</div><div className="commodity-card-footer"><span>Latest: {dateFmt(c.latest_date)}</span><StatusPill status={c.has_data ? "Available" : "No data"}/></div></div>)}</div>}
+    <Panel title="Side-by-side commodity comparison" subtitle="Average modal price on each commodity's latest available date"><StateMessage loading={data.loading && !data.data} error={data.error} onRetry={data.reload}/>{rows.length > 0 && <div className="chart-area"><ResponsiveContainer width="100%" height="100%"><BarChart data={rows.filter((r) => r.has_data)} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}><CartesianGrid strokeDasharray="3 5" vertical={false}/><XAxis dataKey="label" tickLine={false} axisLine={false}/><YAxis tickFormatter={(v) => `₹${v}`} tickLine={false} axisLine={false}/><Tooltip content={<ChartTooltip isDate={false}/>}/><Bar dataKey="avg_modal" name="Average modal price" radius={[7,7,0,0]}>{rows.map((r, i) => <Cell key={r.commodity} fill={COLORS[i % COLORS.length]}/>)}</Bar></BarChart></ResponsiveContainer></div>}</Panel><Panel title="MSP position" subtitle="Mandi modal price compared with the applicable government support price"><div className="table-scroll"><table><thead><tr><th>Commodity</th><th>Modal price</th><th>MSP</th><th>Difference</th><th>Markets below MSP</th><th>Position</th></tr></thead><tbody>{rows.map((r) => <tr key={r.commodity}><td className="strong-cell">{r.label}</td><td className="numeric">{money(r.avg_modal)}</td><td className="numeric">{money(r.msp?.msp)}</td><td className="numeric">{r.msp?.gap == null ? "—" : money(r.msp.gap)}</td><td>{r.msp?.markets_below_msp == null ? "—" : `${r.msp.markets_below_msp} / ${r.msp.markets_total}`}</td><td><StatusPill status={r.msp?.status || (r.has_data ? "MSP unavailable" : "No data")}/></td></tr>)}</tbody></table></div></Panel></>;
 }
 function MandiComparison({ filters, refreshKey }) {
   const [level, setLevel] = useState("market"); const data = useLoad("/api/markets/compare", { ...filters, level, limit: 40 }, [refreshKey]); const rows = data.data?.rows || [];
@@ -144,8 +171,8 @@ function Trends({ filters, refreshKey }) {
 }
 
 function Forecast({ filters, refreshKey }) {
-  // This page has its own crop selector: the global filter lists only five crops and defaults to Wheat,
-  // while the forecast files can hold other crops (e.g. Maize) and only publish crops with a proven edge.
+  // Forecast publication is independent of the historical data filter: only crops passing the
+  // walk-forward publication rule appear as forecasts; withheld crops remain visible as unavailable.
   const [crop, setCrop] = useState("");
   const data = useLoad("/api/forecast", { district: filters.district, market: filters.market }, [refreshKey]);
   const d = data.data; const crops = d?.crops || [];
@@ -155,33 +182,58 @@ function Forecast({ filters, refreshKey }) {
   const chartRows = rows.slice(0, 20).map((r) => ({ name: r.market, last: r.last_price, predicted: r.predicted_price }));
   const evidenceFor = (c) => d?.evidence?.[c];
   const why = (c) => {
-    if (!c.months_counted) return "It has not been tested against \"price stays the same\" yet.";
-    if (c.months_beaten / c.months_counted < 0.5)
-      return `It beat "price stays the same" in only ${c.months_beaten} of ${c.months_counted} test months, so assuming no change was usually the better guess.`;
-    return `It beat "price stays the same" in ${c.months_beaten} of ${c.months_counted} test months, but the gain was too small or uncertain to be proven.`;
+    const ev = evidenceFor(c.commodity) || c;
+    if (!ev.months_counted) return "No usable walk-forward evidence is available yet; this crop is not approved for publication.";
+    const interval = ev.confidence_low_pct != null && ev.confidence_high_pct != null
+      ? ` Its 95% improvement interval is ${pct(ev.confidence_low_pct)} to ${pct(ev.confidence_high_pct)}.` : "";
+    if (ev.verdict === "WORSE") return `The model performed worse than the no-change baseline.${interval}`;
+    if (ev.confidence_low_pct != null && ev.confidence_high_pct != null && ev.confidence_low_pct <= 0 && ev.confidence_high_pct >= 0)
+      return `The measured improvement (${pct(ev.improvement_pct)}) is uncertain because the 95% interval includes zero.${interval}`;
+    if ((ev.months_beaten ?? 0) / ev.months_counted < 0.6)
+      return `It beat the no-change baseline in ${ev.months_beaten} of ${ev.months_counted} test months, below the required 60% of months.${interval}`;
+    return `It has not met every publication condition, so its result is not considered proven.${interval}`;
   };
-  return <><SectionTitle eyebrow="LOOKING AHEAD" title="Price forecast" detail="Estimated modal price for each mandi about a week after its last report, compared with its last known price."
+  return <><SectionTitle eyebrow="LOOKING AHEAD" title="Price forecast" detail="Historical-data-based modal price estimates for each mandi, compared with its last reported price. Each forecast date is shown explicitly."
       action={d?.available && crops.length > 0 ? <label className="inline-select"><span>Crop</span><select value={crop} onChange={(e) => setCrop(e.target.value)}><option value="">All crops</option>{crops.map((c) => <option key={c.commodity} value={c.commodity}>{c.commodity}{c.published ? "" : " (no forecast)"}</option>)}</select></label> : null}/>
     <StateMessage loading={data.loading && !data.data} error={data.error} onRetry={data.reload}/>
     {d && !d.available && <div className="state-message">{d.reason}</div>}
     {d?.available && <>
-      <div className="metric-grid three">
-        <Metric label="Forecasts shown" value={number(rows.length)} hint={d.forecast_dates?.length ? `For ${d.forecast_dates.map(dateFmt).join(", ")}` : "Selected filters"} icon="◔"/>
+      <div className="metric-grid four">
+        <Metric label="Published mandi forecasts" value={number(rows.length)} hint={d.forecast_dates?.length ? `Target dates ${dateFmt(d.forecast_dates[0])}${d.forecast_dates.length > 1 ? ` – ${dateFmt(d.forecast_dates[d.forecast_dates.length - 1])}` : ""}` : "No target dates available"} icon="◔"/>
         <Metric label="Crops with a forecast" value={number(summary.length)} hint={summary.map((s) => s.commodity).join(", ") || "None for this selection"} tone="gold" icon="◈"/>
         <Metric label="Crops without a forecast" value={number(notPublished.length)} hint={notPublished.map((c) => c.commodity).join(", ") || "All shown crops are published"} tone="blue" icon="⚑"/>
+        <Metric label="Walk-forward MAE" value={d.performance?.mae_model != null ? money(d.performance.mae_model) : "—"} hint={d.performance?.mae_baseline != null ? `No-change baseline ${money(d.performance.mae_baseline)} · ₹/qtl` : "Evaluation unavailable"}/>
       </div>
+      <Panel title="Forecast coverage & timing" subtitle={`Generated ${dateTimeFmt(d.generated_at)} · Historical source: data.gov.in · Prices in ₹ per quintal`}>
+        <div className="table-scroll"><table><thead><tr><th>Crop</th><th>Mandis forecast</th><th>Latest input date</th><th>Forecast date(s)</th><th>Horizon</th></tr></thead><tbody>
+          {summary.map((s) => <tr key={s.commodity}><td className="strong-cell">{s.commodity}</td><td>{number(s.markets)}</td><td>{dateFmt(s.latest_input_date)}</td><td>{s.forecast_date_start ? `${dateFmt(s.forecast_date_start)}${s.forecast_date_end && s.forecast_date_end !== s.forecast_date_start ? ` – ${dateFmt(s.forecast_date_end)}` : ""}` : "—"}</td><td>{s.horizon_days_min != null ? (s.horizon_days_min === s.horizon_days_max ? `${s.horizon_days_min} days` : `${s.horizon_days_min}–${s.horizon_days_max} days`) : "—"}</td></tr>)}
+        </tbody></table></div>
+        <p className="panel-note">Forecast dates are calculated separately for each mandi from its last available report. The horizon can differ when mandis have different reporting dates.</p>
+      </Panel>
+      {d.performance && <Panel title="Model performance (walk-forward evaluation)" subtitle={`${number(d.performance.n)} evaluated market forecasts across ${number(d.performance.weeks)} test weeks · evaluation data through ${dateFmt(d.performance.evaluation_data_last_day)}`}>
+        <div className="metric-grid three">
+          <Metric label="MAE improvement vs no-change" value={pct(d.performance.improvement_pct)} hint={d.performance.verdict || "No verdict available"} tone={d.performance.improvement_pct > 0 ? "green" : "blue"}/>
+          <Metric label="Direction accuracy" value={pct(d.performance.direction_accuracy_pct)} hint="Among market observations that moved" tone="blue"/>
+          <Metric label="Prediction range coverage" value={pct(d.performance.range_coverage_pct)} hint="Observed coverage of the model's published range" tone="gold"/>
+        </div>
+        <p className="panel-note">Overall evaluation is not a guarantee of future accuracy. A crop is published only when its own walk-forward evidence meets the project's publication rule. Evaluation results can change after retraining.</p>
+      </Panel>}
       {notPublished.length > 0 && <Panel title="No reliable forecast" subtitle="Published only when a crop beats “price stays the same” in the walk-forward test">
         <div className="table-scroll"><table className="wrap-table"><thead><tr><th>Crop</th><th>What the test found</th><th>What to assume</th></tr></thead><tbody>{notPublished.map((c) => <tr key={c.commodity}><td className="strong-cell">{c.commodity}</td><td>{why(c)}</td><td>No forecast is shown. The best estimate is that the price stays close to its latest reported price.</td></tr>)}</tbody></table></div>
       </Panel>}
-      {summary.length > 0 && <Panel title="Forecast by crop" subtitle={`Generated ${dateTimeFmt(d.generated_at)} · ₹ per quintal`}>
-        <div className="table-scroll"><table><thead><tr><th>Commodity</th><th>Mandis</th><th>Avg last price</th><th>Avg forecast</th><th>Median change</th><th>Rising / falling</th><th>Model check</th></tr></thead><tbody>{summary.map((s) => <tr key={s.commodity}><td className="strong-cell">{s.commodity}</td><td>{number(s.markets)}</td><td className="numeric">{money(s.avg_last_price)}</td><td className="numeric emphasis">{money(s.avg_predicted_price)}</td><td><span className={s.median_change_pct > 0 ? "positive" : s.median_change_pct < 0 ? "negative" : "muted-text"}>{pct(s.median_change_pct)}</span></td><td>{s.rising} / {s.falling}</td><td>{evidenceFor(s.commodity)?.months_counted ? `Beat "no change" in ${evidenceFor(s.commodity).months_beaten} of ${evidenceFor(s.commodity).months_counted} test months` : "—"}</td></tr>)}</tbody></table></div>
+      {summary.length > 0 && <Panel title="Forecast by crop" subtitle="Average of published mandi-level estimates · ₹ per quintal; this is not a guaranteed market average">
+        <div className="table-scroll"><table><thead><tr><th>Commodity</th><th>Mandis</th><th>Avg last price</th><th>Avg forecast</th><th>Median change</th><th>Rising / falling</th><th>Backtest result</th></tr></thead><tbody>{summary.map((s) => { const ev = evidenceFor(s.commodity); return <tr key={s.commodity}><td className="strong-cell">{s.commodity}</td><td>{number(s.markets)}</td><td className="numeric">{money(s.avg_last_price)}</td><td className="numeric emphasis">{money(s.avg_predicted_price)}</td><td><span className={s.median_change_pct > 0 ? "positive" : s.median_change_pct < 0 ? "negative" : "muted-text"}>{pct(s.median_change_pct)}</span></td><td>{s.rising} / {s.falling}</td><td>{ev?.verdict || (ev?.months_counted ? `Beat no-change in ${ev.months_beaten}/${ev.months_counted} months` : "Evidence unavailable")}</td></tr>; })}</tbody></table></div>
+      </Panel>}
+      {crops.length > 0 && <Panel title="Model evidence by crop" subtitle="All six crops · walk-forward backtest compared with the no-change baseline; positive improvement means lower model error">
+        <div className="table-scroll"><table><thead><tr><th>Crop</th><th>Test observations</th><th>Model MAE</th><th>Baseline MAE</th><th>Improvement</th><th>95% interval</th><th>Months beaten</th><th>Publication</th></tr></thead><tbody>{crops.map((c) => { const ev = evidenceFor(c.commodity) || c; return <tr key={c.commodity}><td className="strong-cell">{c.commodity}</td><td>{number(ev?.n)}</td><td className="numeric">{money(ev?.mae_model)}</td><td className="numeric">{money(ev?.mae_baseline)}</td><td><span className={ev?.improvement_pct > 0 ? "positive" : ev?.improvement_pct < 0 ? "negative" : "muted-text"}>{pct(ev?.improvement_pct)}</span></td><td>{ev?.confidence_low_pct != null && ev?.confidence_high_pct != null ? `${pct(ev.confidence_low_pct)} to ${pct(ev.confidence_high_pct)}` : "—"}</td><td>{ev?.months_counted ? `${ev.months_beaten}/${ev.months_counted}` : "—"}</td><td>{c.published ? "Published" : "Withheld"}</td></tr>; })}</tbody></table></div>
+        <p className="panel-note">A confidence interval that crosses 0% means the model's improvement over the baseline is not statistically clear. Withheld crops remain withheld; this table explains the evidence for all six crops.</p>
       </Panel>}
       {chartRows.length > 0 && <Panel title="Last price vs forecast" subtitle={rows.length > 20 ? "First 20 mandis of the selection" : "Selected mandis"}>
         <div className="chart-area chart-large"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartRows} margin={{ top: 8, right: 12, left: 0, bottom: 40 }}><CartesianGrid strokeDasharray="3 5" vertical={false}/><XAxis dataKey="name" interval={0} angle={-30} textAnchor="end" height={70} tickLine={false} axisLine={false}/><YAxis tickFormatter={(v) => `₹${v}`} width={64} tickLine={false} axisLine={false}/><Tooltip content={<ChartTooltip isDate={false}/>}/><Legend/><Bar dataKey="last" name="Last price" fill="#9aa9a0" radius={[4,4,0,0]}/><Bar dataKey="predicted" name="Forecast" fill="#1d754b" radius={[4,4,0,0]}/></BarChart></ResponsiveContainer></div>
       </Panel>}
       {(summary.length > 0 || notPublished.length === 0) && <Panel title="Mandi forecasts" subtitle={`${number(rows.length)} published forecasts${d.withheld_count ? ` · ${number(d.withheld_count)} withheld as unreliable` : ""}`}>
         {!rows.length && <div className="state-message">No published forecast for this selection. Try another crop or clear the district/mandi filter.</div>}
-        {rows.length > 0 && <div className="table-scroll"><table><thead><tr><th>Mandi</th><th>District</th><th>Crop</th><th>Last report</th><th>Last price</th><th>Forecast for</th><th>Forecast</th><th>Change</th><th>80% range</th></tr></thead><tbody>{rows.map((r) => <tr key={`${r.commodity}-${r.district}-${r.market}`}><td className="strong-cell">{r.market}</td><td>{r.district}</td><td><span className="commodity-tag">{r.commodity}</span></td><td>{dateFmt(r.last_report_date)}</td><td className="numeric">{money(r.last_price)}</td><td>{dateFmt(r.forecast_for_date)}</td><td className="numeric emphasis">{money(r.predicted_price)}</td><td><span className={r.expected_change_pct > 0 ? "positive" : r.expected_change_pct < 0 ? "negative" : "muted-text"}>{pct(r.expected_change_pct)}</span></td><td className="numeric">{r.range_low_80 != null && r.range_high_80 != null ? `${money(r.range_low_80)} – ${money(r.range_high_80)}` : "—"}</td></tr>)}</tbody></table></div>}
+        {rows.length > 0 && <div className="table-scroll"><table><thead><tr><th>Mandi</th><th>District</th><th>Crop</th><th>Last report</th><th>Last price</th><th>Forecast for</th><th>Horizon</th><th>Forecast</th><th>Change</th><th>80% range</th></tr></thead><tbody>{rows.map((r) => <tr key={`${r.commodity}-${r.district}-${r.market}`}><td className="strong-cell">{r.market}</td><td>{r.district}</td><td><span className="commodity-tag">{r.commodity}</span></td><td>{dateFmt(r.last_report_date)}</td><td className="numeric">{money(r.last_price)}</td><td>{dateFmt(r.forecast_for_date)}</td><td>{r.forecast_horizon_days != null ? `${r.forecast_horizon_days} days` : "—"}</td><td className="numeric emphasis">{money(r.predicted_price)}</td><td><span className={r.expected_change_pct > 0 ? "positive" : r.expected_change_pct < 0 ? "negative" : "muted-text"}>{pct(r.expected_change_pct)}</span></td><td className="numeric">{r.range_low_80 != null && r.range_high_80 != null ? `${money(r.range_low_80)} – ${money(r.range_high_80)}` : "—"}</td></tr>)}</tbody></table></div>}
         <p className="panel-note">{d.note}</p>
       </Panel>}
       {d.job && <p className={`panel-note ${d.job.status === "failed" ? "negative" : ""}`}>{d.job.status === "failed"
@@ -219,7 +271,7 @@ function Reports({ filters }) {
         <p className="panel-note">Coverage: {number(weekly.data.coverage?.records)} records across {number(weekly.data.coverage?.districts)} districts and {number(weekly.data.coverage?.markets)} mandis.</p>
       </>}
     </Panel>
-    <div className="report-grid">{kinds.map(([kind, title, desc]) => <div className="report-card" key={kind}><div className="report-icon">⇩</div><h3>{title}</h3><p>{desc}</p><a className="button button-primary" href={`${exportUrl(filters).replace("/api/export/csv", "/api/export/report")}${exportUrl(filters).includes("?") ? "&" : "?"}kind=${kind}`} download>Download CSV <span>↗</span></a></div>)}</div><Panel title="Custom filtered price export" subtitle="Export all price rows matching the active filters"><div className="export-summary"><div><strong>Current selection</strong><p>{filters.commodity || "All commodities"} · {filters.district || "All districts"} · {filters.market || "All mandis"}</p><small>{filters.date_from || "Any start date"} to {filters.date_to || "Latest available"}</small></div><a className="button button-primary" href={exportUrl(filters)} download>Export price records ↓</a></div></Panel></>;
+    <div className="report-grid"><div className="report-card"><div className="report-icon">⇩</div><h3>Historical analysis & forecast PDF</h3><p>Filtered price trend, available published forecasts, prediction ranges and limitations.</p><a className="button button-primary" href={`${exportUrl(filters).replace("/api/export/csv", "/api/forecast/report.pdf")}`} download>Download PDF <span>↗</span></a></div>{kinds.map(([kind, title, desc]) => <div className="report-card" key={kind}><div className="report-icon">⇩</div><h3>{title}</h3><p>{desc}</p><a className="button button-primary" href={`${exportUrl(filters).replace("/api/export/csv", "/api/export/report")}${exportUrl(filters).includes("?") ? "&" : "?"}kind=${kind}`} download>Download CSV <span>↗</span></a></div>)}</div><Panel title="Custom filtered price export" subtitle="Export all price rows matching the active filters"><div className="export-summary"><div><strong>Current selection</strong><p>{filters.commodity || "All commodities"} · {filters.district || "All districts"} · {filters.market || "All mandis"}</p><small>{filters.date_from || "Any start date"} to {filters.date_to || "Latest available"}</small></div><a className="button button-primary" href={exportUrl(filters)} download>Export price records ↓</a></div></Panel></>;
 }
 
 export default function App() {

@@ -30,13 +30,20 @@ def test_filters_summary_and_calibrated_range_only(tmp_path):
           "Gram,Jaipur,Chomu,2026-12-01,5000,2026-12-08,5100,4800,5300,2.0,4900,5300,calibrated (80%)\n",
           withheld="Wheat,X\nGram,Y\n",
           report={"by_commodity": {"Wheat": {"decision": "SUPPORTED: beat 'price stays the same'",
-                                              "months_beaten": 8, "months_counted": 10}}})
+                                              "months_beaten": 8, "months_counted": 10, "n": 120,
+                                              "mae_a": 80, "mae_b": 90, "improvement_pct": 11.1,
+                                              "ci_low_pct": 2.0, "ci_high_pct": 19.0, "verdict": "BETTER"}}})
     out = forecast_view.load_forecasts("Wheat", ml_dir=tmp_path)
     assert [r["market"] for r in out["rows"]] == ["Chomu", "Kota"]
     assert out["rows"][0]["range_low_80"] == 2450 and out["rows"][1]["range_low_80"] is None
     assert out["rows"][1]["range_status"].startswith("no range")
     assert out["summary"][0]["markets"] == 2 and out["summary"][0]["median_change_pct"] == 0.5
+    assert out["rows"][0]["forecast_horizon_days"] == 7
+    assert out["summary"][0]["latest_input_date"] == "2026-12-01"
+    assert out["summary"][0]["forecast_date_start"] == "2026-12-08"
+    assert out["summary"][0]["horizon_days_min"] == out["summary"][0]["horizon_days_max"] == 7
     assert out["withheld_count"] == 1 and out["evidence"]["Wheat"]["months_beaten"] == 8
+    assert out["evidence"]["Wheat"]["confidence_low_pct"] == 2.0
     assert forecast_view.load_forecasts("Wheat", district="Kota", ml_dir=tmp_path)["rows"][0]["market"] == "Kota"
     assert forecast_view.load_forecasts("wheat", ml_dir=tmp_path)["rows"][0]["market"] == "Chomu"
     crops = {c["commodity"]: c for c in out["crops"]}
@@ -76,3 +83,20 @@ def test_pipeline_stops_at_first_failure_and_records_status(tmp_path):
     assert saved["failed_step"] == "walkforward"
     ok = fj.run_pipeline("daily", fj.DAILY, runner=lambda m, a, t: (0, "fine"), ml_dir=tmp_path)
     assert ok["status"] == "success" and [s["name"] for s in ok["steps"]] == ["collect", "prepare-ml", "publish"]
+
+
+def test_all_commodity_evidence_is_exposed_even_when_not_published(tmp_path):
+    write(tmp_path, "Bajra,Jaipur,Chomu,2026-12-01,2000,2026-12-08,2020,1900,2100,1.0,,,no range\n",
+          report={"by_commodity": {
+              "Bajra": {"decision": "SUPPORTED", "months_beaten": 14, "months_counted": 17,
+                        "n": 1000, "mae_a": 60, "mae_b": 65, "improvement_pct": 7.7,
+                        "ci_low_pct": 2.0, "ci_high_pct": 12.0, "verdict": "BETTER"},
+              "Wheat": {"decision": "NOT SUPPORTED", "months_beaten": 12, "months_counted": 17,
+                        "n": 2000, "mae_a": 50, "mae_b": 51, "improvement_pct": 1.9,
+                        "ci_low_pct": -2.0, "ci_high_pct": 5.0, "verdict": "NOT DISTINGUISHABLE"}}})
+    out = forecast_view.load_forecasts(ml_dir=tmp_path)
+    crops = {c["commodity"]: c for c in out["crops"]}
+    assert crops["Wheat"]["published"] is False
+    assert crops["Wheat"]["mae_model"] == 50
+    assert crops["Wheat"]["confidence_low_pct"] == -2.0
+    assert crops["Bajra"]["published"] is True

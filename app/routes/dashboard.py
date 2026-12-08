@@ -7,10 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from ..database import get_db
+from ..services.csv_store import get_csv_db
 from ..services import queries
 from ..services.queries import Filters
-from ..services.pdf_report import build_weekly_pdf
+from ..services.pdf_report import build_weekly_pdf, build_prediction_pdf
+from ..services.csv_store import csv_status
 from ..services import forecast_view
 from ..services.validation import ALLOWED_COMMODITIES
 from ..commodities import normalize_commodity
@@ -44,13 +45,13 @@ def require_commodity(f: Filters = Depends(get_filters)) -> Filters:
 
 
 @router.get("/filters")
-def filters(f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
+def filters(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
     """Dropdown options. Pass commodity/district to narrow districts and markets."""
     return queries.filter_options(db, f)
 
 
 @router.get("/kpis")
-def kpis(f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
+def kpis(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
     commodities = [f.commodity] if f.commodity else list(queries.COMMODITIES)
     return {
         "commodities": {c: queries.kpis_for_commodity(db, f, c) for c in commodities},
@@ -64,7 +65,7 @@ def trends(
     group_by: Literal["none", "market", "district"] = "none",
     top: int = Query(5, ge=1, le=10),
     f: Filters = Depends(require_commodity),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_csv_db),
 ):
     return {"commodity": f.commodity, "group_by": group_by,
             "series": queries.trends(db, f, group_by, top)}
@@ -76,7 +77,7 @@ def compare(
     on: date | None = Query(None, alias="date", description="Defaults to the latest date available"),
     limit: int = Query(30, ge=1, le=200),
     f: Filters = Depends(require_commodity),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_csv_db),
 ):
     return {"commodity": f.commodity, **queries.compare_markets(db, f, level, on, limit)}
 
@@ -88,13 +89,13 @@ def prices(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     f: Filters = Depends(get_filters),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_csv_db),
 ):
     return queries.list_prices(db, f, sort_by, order, page, page_size)
 
 
 @router.get("/export/csv")
-def export_csv(f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
+def export_csv(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
     rows = queries.export_rows(db, f)
     buf = io.StringIO()
     buf.write("\ufeff")  # BOM so Excel shows Hindi/UTF-8 names correctly
@@ -110,15 +111,15 @@ def export_csv(f: Filters = Depends(get_filters), db: Session = Depends(get_db))
 
 # ------------------------------------------------------- multi-commodity analytics
 @router.get("/commodities")
-def commodities(f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
-    """All five supported commodities with data availability (so the UI can grey out empty ones)."""
+def commodities(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
+    """All six supported commodities with data availability (so the UI can grey out empty ones)."""
     return {"commodities": queries.commodity_availability(db, f)}
 
 
 @router.get("/compare/commodities")
 def compare_commodities(
     on: date | None = Query(None, alias="date", description="Exact date; default = each commodity's latest"),
-    f: Filters = Depends(get_filters), db: Session = Depends(get_db),
+    f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db),
 ):
     """Side-by-side latest prices, change and MSP position of every commodity.
     The `commodity` filter is ignored here on purpose; district/market/date filters apply."""
@@ -126,7 +127,7 @@ def compare_commodities(
 
 
 @router.get("/compare/trends")
-def compare_trends(f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
+def compare_trends(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
     """Historical daily average modal price per commodity (with base-100 index and MSP)."""
     return queries.commodity_trends(db, f)
 
@@ -135,19 +136,19 @@ def compare_trends(f: Filters = Depends(get_filters), db: Session = Depends(get_
 def districts_analysis(
     on: date | None = Query(None, alias="date"),
     limit: int = Query(60, ge=1, le=200),
-    f: Filters = Depends(require_commodity), db: Session = Depends(get_db),
+    f: Filters = Depends(require_commodity), db: Session = Depends(get_csv_db),
 ):
     return queries.district_analysis(db, f, on, limit)
 
 
 @router.get("/districts/matrix")
-def districts_matrix(f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
+def districts_matrix(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
     return queries.district_matrix(db, f)
 
 
 @router.get("/msp")
 def msp(on: date | None = Query(None, alias="date"),
-        f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
+        f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
     """Latest price vs MSP for every commodity, plus the MSP rate table."""
     return queries.msp_overview(db, f, on)
 
@@ -157,7 +158,7 @@ def msp_breakdown(
     level: Literal["market", "district"] = "market",
     on: date | None = Query(None, alias="date"),
     limit: int = Query(100, ge=1, le=500),
-    f: Filters = Depends(require_commodity), db: Session = Depends(get_db),
+    f: Filters = Depends(require_commodity), db: Session = Depends(get_csv_db),
 ):
     return queries.msp_breakdown(db, f, level, on, limit)
 
@@ -166,7 +167,7 @@ def msp_breakdown(
 def export_report(
     kind: Literal["commodity_summary", "district_analysis", "msp", "history"] = "commodity_summary",
     on: date | None = Query(None, alias="date"),
-    f: Filters = Depends(get_filters), db: Session = Depends(get_db),
+    f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db),
 ):
     """CSV reports: commodity summary, district analysis, MSP comparison, price history."""
     columns, rows = queries.report_rows(db, f, kind, on)
@@ -184,19 +185,19 @@ def export_report(
 
 
 @router.get("/freshness")
-def freshness(db: Session = Depends(get_db)):
+def freshness(db: Session = Depends(get_csv_db)):
     """Coverage of the stored price history: record count, first and latest price date."""
     return queries.freshness(db)
 
 
 @router.get("/weekly/summary")
-def weekly_summary(f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
+def weekly_summary(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
     """Seven-day and previous-seven-day market summary for all supported crops."""
     return queries.weekly_market_report(db, f)
 
 
 @router.get("/weekly/report.pdf")
-def weekly_report_pdf(f: Filters = Depends(get_filters), db: Session = Depends(get_db)):
+def weekly_report_pdf(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
     """Download a fully formatted movement-focused weekly market report PDF."""
     summary = queries.weekly_market_report(db, f)
     pdf_bytes = build_weekly_pdf(summary, f)
@@ -208,5 +209,24 @@ def weekly_report_pdf(f: Filters = Depends(get_filters), db: Session = Depends(g
 @router.get("/forecast")
 def forecast(commodity: str | None = Query(None), district: str | None = Query(None), market: str | None = Query(None)):
     """Published market-level price forecasts (read from the files written by scripts.forecast)."""
-    # Not limited to the dashboard's five crops: the forecast files can also hold others (e.g. Maize).
+    # Not limited to the dashboard's six crops: the forecast files can also hold others (e.g. Maize).
     return forecast_view.load_forecasts((commodity or "").strip() or None, (district or "").strip() or None, (market or "").strip() or None)
+
+
+@router.get("/data/status")
+def historical_data_status():
+    """CSV inventory and validation summary used by the dashboard and diagnostics."""
+    return csv_status()
+
+
+@router.get("/forecast/report.pdf")
+def forecast_report_pdf(f: Filters = Depends(get_filters), db: Session = Depends(get_csv_db)):
+    """Download a filtered historical-trend and published-forecast PDF."""
+    commodity = f.commodity
+    series = queries.trends(db, f, "none", 1) if commodity else []
+    history = series[0]["points"] if series else []
+    forecasts = forecast_view.load_forecasts(commodity, f.district, f.market)
+    pdf_bytes = build_prediction_pdf(f, history, forecasts)
+    name = f"mandilens_analysis_{(commodity or 'all').lower()}.pdf"
+    return Response(content=pdf_bytes, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})

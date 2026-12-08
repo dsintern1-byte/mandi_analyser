@@ -16,11 +16,10 @@ from sqlalchemy.orm import Session
 
 from .config import BASE_DIR, settings
 from .commodities import normalize_commodity
-from .database import SessionLocal, check_connection, engine, get_db
+from .services.csv_store import get_csv_db, csv_status
 from .models import MandiPrice
 from .routes.dashboard import router as dashboard_router
 from .scheduler import scheduler, start_scheduler, stop_scheduler
-from .services.msp import init_reference_data
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("mandi")
@@ -30,7 +29,7 @@ mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("image/svg+xml", ".svg")
 
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 STARTED_AT = time.time()
 FRONTEND_DIR = BASE_DIR / "frontend"
 DIST_DIR = FRONTEND_DIR / "dist"
@@ -47,18 +46,16 @@ CSP = (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
-        check_connection()
-        # Older databases predate the msp_rates table: create + seed it (idempotent).
-        init_reference_data(engine, SessionLocal)
+        csv_status()  # Build the read-only analytics index from historical CSV files.
     except Exception:  # noqa: BLE001 - keep the API up so /health can explain the problem
-        logger.exception("MySQL is not reachable (or MSP reference data could not be prepared) at startup")
+        logger.exception("Historical CSV data could not be loaded at startup")
     start_scheduler()  # optional forecast jobs only (FORECAST_JOBS_ENABLED); no live price refresh
     yield
     stop_scheduler()
 
 
 app = FastAPI(
-    title="Rajasthan Mandi Price API", version=APP_VERSION, lifespan=lifespan,
+    title="MandiLens Historical Price Intelligence API", version=APP_VERSION, lifespan=lifespan,
     docs_url="/docs" if settings.docs_enabled else None,
     redoc_url="/redoc" if settings.docs_enabled else None,
     openapi_url="/openapi.json" if settings.docs_enabled else None,
@@ -111,8 +108,8 @@ class CachedStatic(StaticFiles):
 
 # -------------------------------------------------------------- error handling
 @app.exception_handler(SQLAlchemyError)
-async def database_error_handler(request: Request, exc: SQLAlchemyError):
-    logger.error("Database error on %s: %s", request.url.path, exc)
+async def analytics_store_error_handler(request: Request, exc: SQLAlchemyError):
+    logger.error("Analytics store error on %s: %s", request.url.path, exc)
     return JSONResponse(status_code=503, content={"detail": "Database unavailable or query failed"})
 
 
@@ -138,10 +135,9 @@ def _price_to_dict(p: MandiPrice) -> dict:
     }
 
 
-def _db_ok() -> bool:
+def _csv_ok() -> bool:
     try:
-        check_connection()
-        return True
+        return bool(csv_status().get("available"))
     except Exception:  # noqa: BLE001
         return False
 
@@ -150,10 +146,10 @@ def _db_ok() -> bool:
 @app.get("/health")
 def health():
     """Service status. Always HTTP 200 (see /health/ready for probes)."""
-    db_ok = _db_ok()
+    data_ok = _csv_ok()
     return {
-        "status": "ok" if db_ok else "degraded",
-        "database": db_ok,
+        "status": "ok" if data_ok else "degraded",
+        "historical_csv": data_ok,
         "scheduler_running": scheduler.running,
         "version": APP_VERSION,
         "uptime_seconds": int(time.time() - STARTED_AT),
@@ -162,25 +158,25 @@ def health():
 
 @app.get("/health/live")
 def health_live():
-    """Liveness probe: the process is up. Does not touch MySQL."""
+    """Liveness probe: the process is up. Does not access a database."""
     return {"status": "alive"}
 
 
 @app.get("/health/ready")
 def health_ready():
-    """Readiness probe: MySQL reachable and the scheduler running (503 otherwise)."""
-    db_ok = _db_ok()
-    ready = db_ok and scheduler.running
+    """Readiness probe: historical CSV data is readable and scheduler is running."""
+    data_ok = _csv_ok()
+    ready = data_ok and scheduler.running
     return JSONResponse(
         status_code=200 if ready else 503,
         content={"status": "ready" if ready else "not_ready",
-                 "database": db_ok, "scheduler_running": scheduler.running},
+                 "historical_csv": data_ok, "scheduler_running": scheduler.running},
     )
 
 
 @app.get("/api/prices/latest")
 def latest_prices(limit: int = Query(20, ge=1, le=500), commodity: str | None = None,
-                  db: Session = Depends(get_db)):
+                  db: Session = Depends(get_csv_db)):
     stmt = select(MandiPrice).order_by(MandiPrice.price_date.desc(), MandiPrice.id.desc()).limit(limit)
     if commodity:
         stmt = stmt.where(MandiPrice.commodity == (normalize_commodity(commodity) or commodity))
@@ -188,7 +184,7 @@ def latest_prices(limit: int = Query(20, ge=1, le=500), commodity: str | None = 
 
 
 @app.get("/api/stats")
-def stats(db: Session = Depends(get_db)):
+def stats(db: Session = Depends(get_csv_db)):
     total = db.scalar(select(func.count(MandiPrice.id))) or 0
     by_commodity = dict(db.execute(
         select(MandiPrice.commodity, func.count(MandiPrice.id)).group_by(MandiPrice.commodity)

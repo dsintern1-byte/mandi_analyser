@@ -9,20 +9,38 @@ from __future__ import annotations
 
 import logging
 
-from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.cron import CronTrigger
+try:
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from apscheduler.triggers.cron import CronTrigger
+    APSCHEDULER_AVAILABLE = True
+except ImportError:  # dashboard can still run when optional scheduled jobs are not installed
+    BackgroundScheduler = None
+    CronTrigger = None
+    APSCHEDULER_AVAILABLE = False
 
 from .config import settings
 
 logger = logging.getLogger(__name__)
 
-scheduler = BackgroundScheduler(timezone="UTC")
+class _NoopScheduler:
+    """Health-compatible fallback; scheduled forecast jobs require APScheduler."""
+    running = False
+    def start(self): self.running = True
+    def shutdown(self, wait=False): self.running = False
+    def add_job(self, *args, **kwargs):
+        raise RuntimeError("APScheduler is required when FORECAST_JOBS_ENABLED=true")
+
+
+scheduler = BackgroundScheduler(timezone="UTC") if APSCHEDULER_AVAILABLE else _NoopScheduler()
 
 
 def start_scheduler() -> None:
     if scheduler.running:
         return
     if settings.forecast_jobs_enabled:
+        if not APSCHEDULER_AVAILABLE:
+            logger.error("FORECAST_JOBS_ENABLED is true but APScheduler is not installed; scheduled jobs are disabled")
+            return
         from .forecast_jobs import daily_job, monthly_job
         scheduler.add_job(daily_job, CronTrigger(hour=settings.forecast_publish_hour_utc, minute=0),
                           id="forecast_daily", replace_existing=True, max_instances=1, coalesce=True,
@@ -35,6 +53,8 @@ def start_scheduler() -> None:
                     settings.forecast_retrain_day)
     scheduler.start()
     logger.info("Scheduler started (forecast jobs %s)", "enabled" if settings.forecast_jobs_enabled else "disabled")
+    if not APSCHEDULER_AVAILABLE:
+        logger.warning("APScheduler is not installed; dashboard works, but scheduled forecast jobs are unavailable")
 
 
 def stop_scheduler() -> None:

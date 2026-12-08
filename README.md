@@ -5,7 +5,7 @@ mandi prices across Rajasthan, India.
 
 > **Live price fetching has been removed.** MandiLens no longer polls any API for "today's" prices, has no 3-hourly refresh and
 > no manual-refresh or backfill button. Historical CSV files are the primary data source. See `docs/MIGRATION_PLAN.md` for exactly
-> what was removed and what was kept. The dashboard still reads MySQL for now; moving it onto the CSV files is the next step.
+> what was removed and what was kept. The dashboard reads the historical CSV files. A read-only in-memory SQLite index is built at startup for fast analytics; no MySQL server is required.
 
 ## Project Overview
 
@@ -16,7 +16,7 @@ mandi prices across Rajasthan, India.
   date + state + district + market + commodity + variety + grade; rejected rows and conflicts are logged, never silently dropped.
 - **ML forecasting:** about one-week-ahead modal price per market, walk-forward tested, published only for crops that beat "price stays the same", with calibrated 80% ranges.
 - **MSP-based and district-based features:** the forecast model uses the gap to the Minimum Support Price and each market's position within its district.
-- **Dashboard analytics:** KPIs, trends, market and district comparison, MSP comparison, weekly report (PDF) and CSV reports.
+- **Dashboard analytics:** KPIs, trends, market and district comparison, MSP comparison, weekly PDF, filtered historical/forecast PDF and CSV reports.
 - **Optional scheduled jobs:** daily collect, prepare and publish, and a monthly retrain (`FORECAST_JOBS_ENABLED=true`).
 
 ## Technology Stack
@@ -26,11 +26,15 @@ mandi prices across Rajasthan, India.
 | Backend | Python, FastAPI |
 | Frontend | React + Vite, Recharts |
 | Primary data | CSV files (`data/historical/`) |
-| Dashboard store (current) | MySQL via SQLAlchemy (dashboard analytics and MSP table) |
+| Dashboard store | Historical CSV files; read-only in-memory SQLite analytics index |
 | Data processing / ML | Pandas, NumPy, scikit-learn, joblib |
 | Scheduler | APScheduler (forecast jobs only) |
 | Reports | ReportLab |
 | Testing | Pytest |
+
+## Dashboard data loading
+
+The dashboard expects files named `<commodity>_<year>.csv` in `data/historical/prices/` for Wheat, Bajra, Maize, Mustard, Soybean and Gram. It exposes `/api/data/status` with loaded-file count, coverage dates, rejected rows and duplicate rows. Dashboard analytics use a read-only SQLite index built from these files at process startup; they do not write to the CSV archive. The latest file additions are loaded after restarting FastAPI.
 
 ## Data
 
@@ -43,10 +47,10 @@ API cannot supply is reported as failed or missing. Data availability depends on
 ```
 mandilens/
 ├── app/
-│   ├── main.py                 # FastAPI app, health checks, serves the frontend
+│   ├── main.py                 # FastAPI app, CSV health checks, serves the frontend
 │   ├── config.py, database.py, models.py, scheduler.py, forecast_jobs.py
-│   ├── routes/dashboard.py     # analytics, MSP, reports, weekly report, /api/forecast
-│   ├── services/               # queries, analytics, msp, validation, ingest (DB upsert), forecast_view, pdf_report
+│   ├── routes/dashboard.py     # CSV-backed analytics, MSP, reports, /api/forecast
+│   ├── services/               # csv_store, queries, analytics, msp, validation, forecast_view, pdf_report
 │   └── historical/             # CSV collection, validation, ML prep, forecasting, walk-forward, calibration
 ├── frontend/                   # React + Vite dashboard
 ├── scripts/                    # historical_data.py, forecast.py, import_csv.py, init_db.py, seed_msp.py, analysis helpers
@@ -78,33 +82,28 @@ venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 4. Configure MySQL (current dashboard only)
+### 4. Historical CSV dashboard (no MySQL setup required)
 
-The collection, ML and forecast commands need no database. MySQL is only needed for the current dashboard analytics and the MSP table.
+The dashboard, historical collection, ML and forecast commands use files. The dashboard reads `data/historical/prices/*.csv` and seeds the built-in MSP reference in its temporary in-memory analytics index. No MySQL server or credentials are required.
 
-Create the database:
+Keep your existing `data/historical/prices/` folder in place. At startup, MandiLens validates and loads the CSV files into a read-only in-memory SQLite index for fast filtering and aggregation. The CSV files remain the source of truth and are never modified by dashboard requests. Restart the app after adding new yearly CSV files.
 
-```sql
-CREATE DATABASE rajasthan_mandi;
+### 5. Build the React dashboard
+
+```powershell
+cd frontend
+npm install
+npm run build
+cd ..
 ```
-
-### 5. Configure environment variables
-
-Create a `.env` file in the project root.
-
-Example:
-
-```env
-DATABASE_URL=mysql+pymysql://YOUR_USERNAME:YOUR_PASSWORD@localhost:3306/rajasthan_mandi
-```
-
-Use your actual database credentials locally. Never commit `.env` to GitHub.
 
 ### 6. Start the server (API + dashboard together)
 
 ```powershell
 .\scripts\run_dev.ps1
 ```
+
+The helper builds the React frontend if `frontend/dist/index.html` is missing, then starts FastAPI.
 
 or, without the helper script:
 
@@ -179,7 +178,7 @@ procurement; mandi prices are shown against it for reference.
 | --- | --- |
 | `GET /` | The dashboard |
 | `GET /docs` | Interactive API docs (disable with `DOCS_ENABLED=false`) |
-| `GET /health` | Service status: database, scheduler, version, uptime |
+| `GET /health` | Service status: historical CSV availability, scheduler, version, uptime |
 | `GET /health/live`, `/health/ready` | Liveness and readiness probes |
 | `GET /api/filters`, `/api/kpis`, `/api/trends`, `/api/markets/compare` | Dashboard analytics (KPIs and trends include MSP) |
 | `GET /api/commodities` | Supported commodities with data availability |
@@ -222,7 +221,7 @@ The objective is to build a reliable agricultural market analytics platform that
 
 ## React dashboard frontend (redesigned)
 
-The project now includes a polished React + Vite dashboard in `frontend/src`. It uses the existing FastAPI endpoints and database; no backend rewrite or new API routes are required.
+The React + Vite dashboard in `frontend/src` uses FastAPI endpoints backed by historical CSV data.
 
 ### Development
 
@@ -254,7 +253,7 @@ For same-origin production hosting, leave `VITE_API_BASE_URL` empty. For a separ
 
 - Overview and latest price records
 - Price analysis and historical trends
-- Five-commodity comparison and MSP position
+- Six-commodity comparison and MSP position
 - Mandi and district comparison
 - District analysis and district × commodity coverage matrix
 - Multi-commodity price/index trends
@@ -424,3 +423,23 @@ FORECAST_RETRAIN_DAY=2
 On the Price forecast page, crops that are not published (no proven edge) are listed under "No reliable forecast"
 with the test result, instead of leaving the page blank. The page has its own crop selector, so crops outside the
 dashboard's five (such as Maize) can be viewed.
+
+## Six-commodity forecast diagnostics
+
+The Price Forecast page shows the evidence for **all six supported crops**, including crops whose forecasts are withheld. The publication gate remains unchanged: a crop is published only when the 95% calendar-week block-bootstrap interval for improvement over the no-change baseline is above zero and the model beats the baseline in at least 60% of counted test months.
+
+To create a detailed data-coverage and reliability report from the latest prepared dataset and existing walk-forward results:
+
+```powershell
+python -m scripts.commodity_diagnostics
+```
+
+This writes `data/historical/ml/commodity_forecast_diagnostics.md` and `.json`. It does not train a model, change publication decisions, or modify historical price CSVs. To refresh the underlying evidence first, run:
+
+```powershell
+python -m scripts.historical_data prepare-ml
+python -m scripts.forecast walkforward --first-test 2025-07-01 --step-months 1 --horizon 7 --boot 2000
+python -m scripts.commodity_diagnostics
+```
+
+A positive improvement estimate by itself is not enough to publish a crop. If its 95% interval includes zero, the evidence is inconclusive and the crop remains withheld. Do not remove the reliability gate merely to increase forecast coverage.

@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.database import get_db
+from app.services.csv_store import get_csv_db
 
 
 @pytest.fixture()
@@ -15,8 +15,8 @@ def client(session_factory, monkeypatch):
         finally:
             db.close()
 
-    main.app.dependency_overrides[get_db] = override
-    monkeypatch.setattr(main, "check_connection", lambda: None)
+    main.app.dependency_overrides[get_csv_db] = override
+    monkeypatch.setattr(main, "csv_status", lambda: {"available": True})
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()
 
@@ -60,7 +60,7 @@ def test_gzip_for_large_responses(client):
 
 def test_health_has_extra_fields(client):
     body = client.get("/health").json()
-    assert body["status"] == "ok" and body["database"] is True
+    assert body["status"] == "ok" and body["historical_csv"] is True
     assert body["version"] and body["uptime_seconds"] >= 0
     assert "data_freshness" not in body and "next_scheduled_refresh" not in body   # no live-refresh status
 
@@ -72,7 +72,7 @@ def test_health_live_and_ready(client, monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr(main, "scheduler", SimpleNamespace(running=True))
     assert client.get("/health/ready").status_code == 200
-    monkeypatch.setattr(main, "check_connection", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    monkeypatch.setattr(main, "csv_status", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert client.get("/health/ready").status_code == 503
 
 
@@ -85,7 +85,7 @@ def test_unhandled_error_returns_json_with_request_id(session_factory, monkeypat
         def running(self):
             return boom()
     monkeypatch.setattr(main, "scheduler", _Broken())
-    monkeypatch.setattr(main, "check_connection", lambda: None)
+    monkeypatch.setattr(main, "csv_status", lambda: {"available": True})
 
     def override():
         db = session_factory()
@@ -93,7 +93,7 @@ def test_unhandled_error_returns_json_with_request_id(session_factory, monkeypat
             yield db
         finally:
             db.close()
-    main.app.dependency_overrides[get_db] = override
+    main.app.dependency_overrides[get_csv_db] = override
     try:
         c = TestClient(main.app, raise_server_exceptions=False)
         r = c.get("/health")
